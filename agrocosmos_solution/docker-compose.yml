@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: agrocosmos_pg
+    environment:
+      POSTGRES_DB: agrocosmos_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: agrocosmos_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./sql/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./sql/02_views_and_triggers.sql:/docker-entrypoint-initdb.d/02_views_and_triggers.sql:ro
+      - ./sql/03_seed_data.sql:/docker-entrypoint-initdb.d/03_seed_data.sql:ro
+      - ./sql/06_roles_and_access.sql:/docker-entrypoint-initdb.d/06_roles_and_access.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d agrocosmos_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  web:
+    build: ./web
+    container_name: agrocosmos_web
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: agrocosmos_db
+      AGROCOSMOS_SQL_DIR: /sql
+    volumes:
+      - ./sql:/sql:ro
+    ports:
+      - "8000:8000"

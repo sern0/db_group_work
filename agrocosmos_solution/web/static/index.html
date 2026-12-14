@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Агрокосмос — панель управления оранжереей</title>
+<link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo">АК</div>
+    <div>
+      <h1>Агрокосмос</h1>
+      <small id="dbStatus">Ожидание входа в PostgreSQL 16...</small>
+    </div>
+  </div>
+  <div class="controls">
+    <span class="badge b-info" id="userBadge">Не авторизован</span>
+    <button class="btn" id="refreshBtn" style="display:none;">Обновить</button>
+    <button class="btn" id="logoutBtn" style="display:none;">Сменить пользователя</button>
+    <button class="btn" id="themeBtn">Светлая тема</button>
+  </div>
+</header>
+
+<!-- LOGIN VIEW -->
+<main class="container" id="loginView">
+  <div class="card" style="max-width: 520px; margin: 40px auto;">
+    <h2>Вход в систему под ролью PostgreSQL RBAC</h2>
+    <p style="font-size:13px; color:var(--text-muted); margin-top:0;">
+      Подключение к БД выполняется напрямую от имени выбранной сервисной роли (без суперпользователя и без клиентских заголовков).
+    </p>
+    <form id="loginForm" class="form-grid">
+      <div class="form-field full">
+        <label>Логин учётной записи PostgreSQL</label>
+        <input name="username" id="loginUser" value="svc_agro_operator" required />
+      </div>
+      <div class="form-field full">
+        <label>Пароль</label>
+        <input type="password" name="password" id="loginPass" value="agro_operator_pass" required />
+      </div>
+      <div class="form-field full">
+        <button type="submit" class="btn btn-primary">Войти (проверка в PostgreSQL)</button>
+      </div>
+    </form>
+    <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); font-size:12px; color:var(--text-muted);">
+      <div style="margin-bottom:6px;"><strong>Демо-учётные записи:</strong></div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px;">
+        <button type="button" class="btn btn-sm" onclick="fillLogin('svc_agro_operator','agro_operator_pass')">operator</button>
+        <button type="button" class="btn btn-sm" onclick="fillLogin('svc_agro_engineer','agro_engineer_pass')">engineer</button>
+        <button type="button" class="btn btn-sm" onclick="fillLogin('svc_agro_viewer','agro_viewer_pass')">viewer</button>
+        <button type="button" class="btn btn-sm" onclick="fillLogin('svc_agro_admin','agro_admin_pass')">admin</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- APP VIEW -->
+<div id="appView" style="display:none;">
+  <nav class="tabs">
+    <button class="tab active" data-tab="dashboard">Дашборд и риски</button>
+    <button class="tab" data-tab="operations">Операции (циклы и ресурсы)</button>
+    <button class="tab" data-tab="telemetry">Телеметрия и инциденты</button>
+    <button class="tab" data-tab="sql">SQL-консоль (Q1–Q8)</button>
+  </nav>
+
+  <main class="container">
+    <div class="role-banner" id="roleBanner"></div>
+
+    <!-- TAB 1: DASHBOARD -->
+    <section class="panel active" id="tab-dashboard">
+      <div class="grid-4" id="kpiGrid"></div>
+
+      <h2 style="margin: 0 0 12px; font-size: 15px;">Остатки ресурсов по куполам (Q1)</h2>
+      <div class="grid-4" id="domeBalances"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Циклы под риском истощения ресурсов (Q4)</h2>
+          <div class="table-wrap"><table id="risksTable"></table></div>
+        </div>
+        <div class="card">
+          <h2>Потребление воды по культурам (Q2)</h2>
+          <div id="waterChart"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Интегральная сводка по модулям (Q8)</h2>
+          <div class="table-wrap"><table id="moduleSummaryTable"></table></div>
+        </div>
+        <div class="card">
+          <h2>Сохранённые события «ниже резерва»</h2>
+          <div class="table-wrap"><table id="reserveAlertsTable"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: OPERATIONS -->
+    <section class="panel" id="tab-operations">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Запуск нового цикла выращивания</h2>
+          <form id="startCycleForm" class="form-grid">
+            <div class="form-field">
+              <label>Маркировка посева</label>
+              <input name="lot_code" placeholder="ЛОТ-120" required />
+            </div>
+            <div class="form-field">
+              <label>Зона выращивания</label>
+              <select name="zone_id" id="cycleZoneSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Культура</label>
+              <select name="crop_id" id="cycleCropSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Дата запуска</label>
+              <input type="date" name="start_date" value="2026-11-19" required />
+            </div>
+            <div class="form-field">
+              <label>Плановый срок, дней</label>
+              <input type="number" name="planned_duration_days" value="16" min="1" required />
+            </div>
+            <div class="form-field">
+              <label>Дежурный (для первичного рапорта)</label>
+              <select name="staff_id" id="cycleStaffSelect"></select>
+            </div>
+            <div class="form-field full">
+              <button type="submit" class="btn btn-primary">Запустить цикл (INSERT)</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Активные и завершённые циклы</h2>
+          <div class="table-wrap" style="max-height: 330px; overflow-y: auto;">
+            <table id="cyclesTable"></table>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Оформить поставку / корректировку в модуль</h2>
+          <form id="supplyForm" class="form-grid">
+            <div class="form-field">
+              <label>Код операции</label>
+              <input name="external_id" id="supExtId" required />
+            </div>
+            <div class="form-field">
+              <label>Тип движения</label>
+              <select name="supply_type">
+                <option value="replenishment">Пополнение (+)</option>
+                <option value="adjustment_in">Корректировка прихода (+)</option>
+                <option value="adjustment_out">Корректировка списания/потерь (-)</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>Модуль</label>
+              <select name="module_id" id="supModuleSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Ресурс</label>
+              <select name="resource_id" id="supResourceSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Количество, л</label>
+              <input type="number" step="0.001" name="quantity" value="50" required />
+            </div>
+            <div class="form-field">
+              <label>Документ-основание</label>
+              <input name="document_ref" value="ПОП-WEB-01" required />
+            </div>
+            <div class="form-field full">
+              <label>Пояснение</label>
+              <input name="notes" value="Пополнение из веб-панели" />
+            </div>
+            <div class="form-field full">
+              <button type="submit" class="btn btn-blue">Провести поставку (INSERT)</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Списать ресурс на цикл (хронология и баланс)</h2>
+          <form id="consumptionForm" class="form-grid">
+            <div class="form-field">
+              <label>Код операции</label>
+              <input name="external_id" id="conExtId" required />
+            </div>
+            <div class="form-field">
+              <label>Активный цикл</label>
+              <select name="cycle_id" id="conCycleSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Ресурс</label>
+              <select name="resource_id" id="conResourceSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Количество, л</label>
+              <input type="number" step="0.001" name="quantity" value="6.0" required />
+            </div>
+            <div class="form-field">
+              <label>Документ-основание</label>
+              <input name="document_ref" value="НОР-WEB-01" required />
+            </div>
+            <div class="form-field">
+              <label>Пояснение</label>
+              <input name="notes" value="Плановый расход по счётчику" />
+            </div>
+            <div class="form-field full">
+              <button type="submit" class="btn btn-amber">Списать ресурс (INSERT)</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Последние движения ресурсов (отмена с причиной, сторнирование и проверка DELETE)</h2>
+        <div class="table-wrap"><table id="movementsTable"></table></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TELEMETRY -->
+    <section class="panel" id="tab-telemetry">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Внести показание датчика (проверка качества + эпизоды)</h2>
+          <form id="readingForm" class="form-grid">
+            <div class="form-field">
+              <label>Код события</label>
+              <input name="external_id" id="readExtId" required />
+            </div>
+            <div class="form-field">
+              <label>Контроллер (зона и норма)</label>
+              <select name="sensor_id" id="readingSensorSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Измеренное значение</label>
+              <input type="number" step="0.01" name="value" value="28.4" required />
+            </div>
+            <div class="form-field">
+              <label>Источник</label>
+              <input name="transmission_source" value="шлюз станции / ручной ввод" required />
+            </div>
+            <div class="form-field full">
+              <button type="submit" class="btn btn-primary">Записать показание (INSERT)</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Зарегистрировать диспетчерское обращение</h2>
+          <form id="incidentForm" class="form-grid">
+            <div class="form-field">
+              <label>Код обращения</label>
+              <input name="external_id" id="incExtId" required />
+            </div>
+            <div class="form-field">
+              <label>Зона</label>
+              <select name="zone_id" id="incZoneSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Ответственный</label>
+              <select name="staff_id" id="incStaffSelect" required></select>
+            </div>
+            <div class="form-field">
+              <label>Тема</label>
+              <input name="topic" value="тепловая нагрузка" required />
+            </div>
+            <div class="form-field full">
+              <label>Описание проблемы</label>
+              <input name="message_text" value="Превышение температурного режима по датчику" required />
+            </div>
+            <div class="form-field full">
+              <label>Поручение / действие</label>
+              <input name="action_summary" value="Провести осмотр вентиляции и повторный замер" required />
+            </div>
+            <div class="form-field full">
+              <button type="submit" class="btn btn-blue">Создать обращение (INSERT)</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Эпизоды и отклонения по зонам (Q3)</h2>
+          <div class="table-wrap"><table id="devByZoneTable"></table></div>
+        </div>
+        <div class="card">
+          <h2>Пропуски телеметрии по 12-часовой сетке (Q5)</h2>
+          <div class="table-wrap"><table id="missingPacketsTable"></table></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom: 18px;">
+        <h2>Эпизоды нарушений телеметрии</h2>
+        <div class="table-wrap"><table id="episodesTable"></table></div>
+      </div>
+
+      <div class="card" style="margin-bottom: 18px;">
+        <h2>Журнал отклонений телеметрии (снимки по версиям порогов)</h2>
+        <div class="table-wrap" style="max-height: 360px; overflow-y: auto;">
+          <table id="deviationsTable"></table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Нештатные диспетчерские обращения</h2>
+        <div class="table-wrap"><table id="incidentsTable"></table></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SQL CONSOLE -->
+    <section class="panel" id="tab-sql">
+      <div class="card" style="margin-bottom: 18px;">
+        <h2>Консоль аналитических SQL-запросов (READ ONLY под учёткой сессии)</h2>
+        <div class="preset-list" id="presetButtons"></div>
+        <textarea id="sqlEditor" class="sql-editor"></textarea>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin: 10px 0 14px;">
+          <span id="sqlMeta" style="font-size:12.5px; color:var(--text-muted);">Выберите пресет Q1–Q8 или введите SELECT / WITH запрос</span>
+          <button class="btn btn-primary" id="runSqlBtn">Выполнить SQL</button>
+        </div>
+        <div class="table-wrap"><table id="sqlResultTable"></table></div>
+      </div>
+
+      <div class="card">
+        <h2>Последние записи неизменяемого журнала аудита (audit_log)</h2>
+        <div class="table-wrap"><table id="auditTable"></table></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+const ROLE_DESCRIPTIONS = {
+  agro_admin: "Полные права (ALL PRIVILEGES) на схему agrocosmos, справочники и администрирование.",
+  agro_operator: "Чтение + запуск/закрытие циклов, ввод движений и отмена с причиной, append-only показания, смена статуса отклонений.",
+  agro_engineer: "Чтение + калибровка версий порогов, обслуживание датчиков, показания, отклонения и обращения.",
+  agro_viewer: "Строго режим чтения (SELECT). Любые операции изменения отклоняются PostgreSQL (403)."
+};
+
+let sessionInfo = null;
+let catalogs = null;
+
+function setTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  localStorage.setItem("agro_theme", theme);
+  document.getElementById("themeBtn").textContent = theme === "dark" ? "Светлая тема" : "Тёмная тема";
+}
+
+function toast(msg, isError = false) {
+  const wrap = document.getElementById("toastWrap");
+  const el = document.createElement("div");
+  el.className = "toast " + (isError ? "err" : "ok");
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => el.remove(), 5500);
+}
+
+window.fillLogin = (user, pass) => {
+  document.getElementById("loginUser").value = user;
+  document.getElementById("loginPass").value = pass;
+};
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  const res = await fetch(path, { ...opts, headers, credentials: "same-origin" });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/me") {
+    showLogin();
+  }
+  if (!res.ok) {
+    const errMsg = data.detail || `HTTP ${res.status}`;
+    toast(errMsg, true);
+    throw new Error(errMsg);
+  }
+  return data;
+}
+
+function esc(v) {
+  if (v === null || v === undefined) return "—";
+  return String(v).replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[s]));
+}
+
+function fmtTs(v) {
+  if (!v) return "—";
+  return String(v).replace("T", " ").slice(0, 16);
+}
+
+function renderGenericTable(tableId, rows) {
+  const tbl = document.getElementById(tableId);
+  if (!rows || !rows.length) {
+    tbl.innerHTML = "<tr><td style='color:var(--text-muted)'>Нет данных</td></tr>";
+    return;
+  }
+  const cols = Object.keys(rows[0]);
+  const thead = "<thead><tr>" + cols.map(c => `<th>${esc(c)}</th>`).join("") + "</tr></thead>";
+  const tbody = "<tbody>" + rows.map(r => "<tr>" + cols.map(c => {
+    let val = r[c];
+    if (c === "Риск" || c === "severity") {
+      const cls = val === "CRITICAL" || val === "critical" ? "b-crit" : (val === "HIGH" || val === "high" ? "b-warn" : "b-info");
+      return `<td><span class="badge ${cls}">${esc(val)}</span></td>`;
+    }
+    if (typeof val === "number") return `<td class="num">${val}</td>`;
+    return `<td>${esc(val)}</td>`;
+  }).join("") + "</tr>").join("") + "</tbody>";
+  tbl.innerHTML = thead + tbody;
+}
+
+function showLogin() {
+  sessionInfo = null;
+  document.getElementById("loginView").style.display = "block";
+  document.getElementById("appView").style.display = "none";
+  document.getElementById("refreshBtn").style.display = "none";
+  document.getElementById("logoutBtn").style.display = "none";
+  document.getElementById("userBadge").textContent = "Не авторизован";
+  document.getElementById("dbStatus").textContent = "Ожидание входа в PostgreSQL 16...";
+}
+
+function showApp(info) {
+  sessionInfo = info;
+  document.getElementById("loginView").style.display = "none";
+  document.getElementById("appView").style.display = "block";
+  document.getElementById("refreshBtn").style.display = "inline-block";
+  document.getElementById("logoutBtn").style.display = "inline-block";
+  document.getElementById("userBadge").textContent = `${info.pg_user} (${info.role})`;
+  document.getElementById("dbStatus").textContent = `PostgreSQL 16 · БД ${info.db} · ${info.pg_user}`;
+  document.getElementById("roleBanner").innerHTML =
+    `<div><strong>Серверная сессия PostgreSQL:</strong> <code>${esc(info.pg_user)}</code> → роль <code>${esc(info.role)}</code> — ${ROLE_DESCRIPTIONS[info.role] || ""}</div>` +
+    `<span class="badge b-ok">${esc(info.label)}</span>`;
+}
+
+function genIds() {
+  const rnd = Math.floor(10000 + Math.random() * 89999);
+  document.getElementById("supExtId").value = `ДВ-W${rnd}`;
+  document.getElementById("conExtId").value = `ДВ-C${rnd}`;
+  document.getElementById("readExtId").value = `ТЛ-W${rnd}`;
+  document.getElementById("incExtId").value = `ОБ-W${rnd}`;
+}
+
+async function loadCatalogs() {
+  catalogs = await api("/api/catalogs");
+  const fill = (id, items, valKey, lblFn) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = items.map(it => `<option value="${it[valKey]}">${esc(lblFn(it))}</option>`).join("");
+  };
+  fill("cycleZoneSelect", catalogs.zones, "zone_id", z => `${z.code} — ${z.module_name} (${z.section})`);
+  fill("incZoneSelect", catalogs.zones, "zone_id", z => `${z.code} — ${z.module_name}`);
+  fill("cycleCropSelect", catalogs.crops, "crop_id", c => `${c.name} (~${c.default_duration_days} дн.)`);
+  fill("cycleStaffSelect", catalogs.staff, "staff_id", s => `${s.full_name} (${s.role_title})`);
+  fill("incStaffSelect", catalogs.staff, "staff_id", s => `${s.full_name} (${s.role_title})`);
+  fill("supModuleSelect", catalogs.modules, "module_id", m => m.name);
+  fill("supResourceSelect", catalogs.resources, "resource_id", r => `${r.name} (${r.unit})`);
+  fill("conResourceSelect", catalogs.resources, "resource_id", r => `${r.name} (${r.unit})`);
+  fill("readingSensorSelect", catalogs.sensors, "sensor_id",
+    s => `${s.controller_code} · ${s.zone_code} · ${s.channel_name} [${s.normal_min}..${s.normal_max} ${s.unit}]`);
+}
+
+async function loadDashboard() {
+  const d = await api("/api/dashboard");
+  document.getElementById("kpiGrid").innerHTML = [
+    { l: "Активных циклов", v: d.kpi.active_cycles, s: `Алертов резерва: ${d.kpi.open_reserve_alerts}`, c: "var(--accent)" },
+    { l: "Риски дефицита (Q4)", v: d.risks.length, s: "Циклы ниже запаса / до сбора", c: "var(--red)" },
+    { l: "Эпизоды / отклонения", v: `${d.kpi.total_episodes} / ${d.kpi.total_deviations}`, s: `Критических открыто: ${d.kpi.open_critical_deviations}`, c: "var(--amber)" },
+    { l: "Активных обращений", v: d.kpi.active_incidents, s: "В статусах open / in_progress", c: "var(--blue)" }
+  ].map(k => `<div class="card"><div class="kpi-label">${k.l}</div><div class="kpi-val" style="color:${k.c}">${k.v}</div><div class="kpi-sub">${k.s}</div></div>`).join("");
+
+  const byMod = {};
+  for (const b of d.balances) {
+    (byMod[b.module_name] = byMod[b.module_name] || []).push(b);
+  }
+  document.getElementById("domeBalances").innerHTML = Object.entries(byMod).map(([mod, list]) => {
+    const rows = list.map(b => {
+      const pct = Math.max(0, Math.min(100, b.balance_pct));
+      const color = pct < 12 ? "var(--red)" : (pct < 25 ? "var(--amber)" : "var(--accent)");
+      return `<div class="res-row">
+        <div class="res-head"><span>${esc(b.resource_name)}</span><strong style="color:${color}">${b.current_balance} ${esc(b.unit)} (${pct}%)</strong></div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${pct}%; background:${color}"></div></div>
+      </div>`;
+    }).join("");
+    return `<div class="card dome-card"><h2>${esc(mod)}</h2>${rows}</div>`;
+  }).join("");
+
+  renderGenericTable("risksTable", d.risks);
+  renderGenericTable("moduleSummaryTable", d.module_summary);
+  renderGenericTable("reserveAlertsTable", d.reserve_alerts);
+
+  const maxW = Math.max(...d.water_by_crop.map(x => Number(x["Расход воды, л"]) || 0), 1);
+  document.getElementById("waterChart").innerHTML = d.water_by_crop.map(x => {
+    const val = Number(x["Расход воды, л"]);
+    const pct = (val / maxW) * 100;
+    return `<div class="crop-bar-row">
+      <div>${esc(x["Культура"])}</div>
+      <div class="bar-bg"><div class="bar-fill" style="width:${pct}%; background:var(--blue)"></div></div>
+      <div class="num"><strong>${val.toFixed(1)} л</strong></div>
+    </div>`;
+  }).join("");
+}
+
+async function loadOperations() {
+  const [cycles, moves] = await Promise.all([api("/api/cycles"), api("/api/movements?limit=35")]);
+
+  const activeCycles = cycles.filter(c => c.status === "active");
+  document.getElementById("conCycleSelect").innerHTML = activeCycles
+    .map(c => `<option value="${c.cycle_id}">${esc(c.lot_code)} · ${esc(c.zone_code)} (${esc(c.module_name)}) — ${esc(c.crop_name)}</option>`).join("");
+
+  document.getElementById("cyclesTable").innerHTML =
+    `<thead><tr><th>Цикл</th><th>Модуль / Зона</th><th>Культура</th><th>Стадия</th><th>Статус</th><th></th></tr></thead><tbody>` +
+    cycles.map(c => `<tr>
+      <td><strong>${esc(c.lot_code)}</strong></td>
+      <td>${esc(c.module_name)} · ${esc(c.zone_code)}</td>
+      <td>${esc(c.crop_name)}</td>
+      <td>${esc(c.current_stage)}</td>
+      <td><span class="badge ${c.status === "active" ? "b-ok" : "b-info"}">${esc(c.status)}</span></td>
+      <td>${c.status === "active" ? `<button class="btn btn-sm" onclick="closeCycle(${c.cycle_id}, '${esc(c.lot_code)}', '${esc(c.start_date)}')">Закрыть</button>` : fmtTs(c.actual_end_date)}</td>
+    </tr>`).join("") + "</tbody>";
+
+  document.getElementById("movementsTable").innerHTML =
+    `<thead><tr><th>Код</th><th>Время (UTC)</th><th>Тип</th><th>Модуль / Цикл</th><th>Ресурс</th><th class="num">Кол-во</th><th>Автор / Статус</th><th>Действия</th></tr></thead><tbody>` +
+    moves.map(m => `<tr>
+      <td><strong>${esc(m.external_id)}</strong></td>
+      <td>${fmtTs(m.occurred_at)}</td>
+      <td><span class="badge ${m.kind === "supply" ? "b-info" : "b-warn"}">${esc(m.op_subtype)}</span></td>
+      <td>${esc(m.module_name)}${m.lot_code ? " · " + esc(m.lot_code) : ""}</td>
+      <td>${esc(m.resource_name)}</td>
+      <td class="num">${m.quantity} ${esc(m.unit)}</td>
+      <td><small>${esc(m.created_by)}</small> <span class="badge ${m.status === "posted" ? "b-ok" : "b-crit"}">${esc(m.status)}</span></td>
+      <td style="white-space:nowrap;">
+        ${m.status === "posted" ? `<button class="btn btn-sm" onclick="cancelMovement('${m.kind}', ${m.id}, '${esc(m.external_id)}')">Отменить</button>` : ""}
+        ${m.kind === "consumption" && m.status === "posted" && m.op_subtype === "usage" ? ` <button class="btn btn-sm" onclick="reverseConsumption(${m.id}, '${esc(m.external_id)}', ${m.quantity})">Сторно</button>` : ""}
+        ${m.kind === "consumption" ? ` <button class="btn btn-sm btn-danger" onclick="deleteConsumption(${m.id}, '${esc(m.external_id)}')">DELETE</button>` : ""}
+      </td>
+    </tr>`).join("") + "</tbody>";
+}
+
+async function loadTelemetry() {
+  const t = await api("/api/telemetry");
+  renderGenericTable("devByZoneTable", t.by_zone);
+  renderGenericTable("missingPacketsTable", t.missing_packets);
+  renderGenericTable("episodesTable", t.episodes);
+
+  document.getElementById("deviationsTable").innerHTML =
+    `<thead><tr><th>Событие</th><th>Эпизод</th><th>Время (UTC)</th><th>Зона / Канал</th><th class="num">Значение</th><th>Порог (версия)</th><th>Уровень</th><th>Статус</th><th></th></tr></thead><tbody>` +
+    t.deviations.map(d => `<tr>
+      <td><strong>${esc(d.reading_code)}</strong></td>
+      <td>#${d.episode_id}</td>
+      <td>${fmtTs(d.measured_at)}</td>
+      <td>${esc(d.zone_code)} · ${esc(d.channel_name)}</td>
+      <td class="num"><strong>${d.value} ${esc(d.unit)}</strong></td>
+      <td>${d.normal_min}..${d.normal_max} (v${d.limit_id})</td>
+      <td><span class="badge ${d.severity === "critical" ? "b-crit" : "b-warn"}">${esc(d.severity)}</span></td>
+      <td><span class="badge ${d.status === "resolved" ? "b-ok" : "b-info"}">${esc(d.status)}</span></td>
+      <td style="white-space:nowrap;">
+        ${d.status === "open" ? `<button class="btn btn-sm" onclick="setDevStatus(${d.deviation_id}, 'acknowledged')">В работу</button>` : ""}
+        ${d.status !== "resolved" ? ` <button class="btn btn-sm btn-primary" onclick="setDevStatus(${d.deviation_id}, 'resolved')">Решено</button>` : ""}
+      </td>
+    </tr>`).join("") + "</tbody>";
+
+  document.getElementById("incidentsTable").innerHTML =
+    `<thead><tr><th>Код</th><th>Модуль / Зона</th><th>Тема</th><th>Описание</th><th>Ответственный</th><th>Статус</th><th></th></tr></thead><tbody>` +
+    t.incidents.map(i => `<tr>
+      <td><strong>${esc(i.external_id)}</strong></td>
+      <td>${esc(i.module_name)} · ${esc(i.zone_code)}</td>
+      <td>${esc(i.topic)}</td>
+      <td>${esc(i.message_text)}</td>
+      <td>${esc(i.responsible)}</td>
+      <td><span class="badge ${i.status === "closed" ? "b-ok" : (i.status === "open" ? "b-crit" : "b-warn")}">${esc(i.status)}</span></td>
+      <td style="white-space:nowrap;">
+        ${i.status === "open" ? `<button class="btn btn-sm" onclick="setIncStatus(${i.incident_id}, 'in_progress')">В работу</button>` : ""}
+        ${i.status !== "closed" ? ` <button class="btn btn-sm btn-primary" onclick="setIncStatus(${i.incident_id}, 'closed')">Закрыть</button>` : ""}
+      </td>
+    </tr>`).join("") + "</tbody>";
+}
+
+async function loadPresets() {
+  const presets = await api("/api/sql/presets");
+  const wrap = document.getElementById("presetButtons");
+  wrap.innerHTML = presets.map(p => `<button class="btn btn-sm" data-pid="${p.id}">${esc(p.title)}</button>`).join("");
+  wrap.querySelectorAll("button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const p = presets.find(x => x.id === btn.dataset.pid);
+      document.getElementById("sqlEditor").value = p.sql;
+      runSql();
+    });
+  });
+  if (presets.length && !document.getElementById("sqlEditor").value) {
+    document.getElementById("sqlEditor").value = presets[0].sql;
+  }
+}
+
+async function loadAudit() {
+  const rows = await api("/api/audit?limit=25");
+  renderGenericTable("auditTable", rows);
+}
+
+async function runSql() {
+  const sql = document.getElementById("sqlEditor").value;
+  const res = await api("/api/sql/run", { method: "POST", body: JSON.stringify({ sql }) });
+  document.getElementById("sqlMeta").textContent =
+    `Роль: ${res.role} · Строк: ${res.row_count}${res.truncated ? " (ограничено 1000)" : ""} · Время: ${res.elapsed_ms} мс`;
+  renderGenericTable("sqlResultTable", res.rows);
+}
+
+window.closeCycle = async (id, lot, startDate) => {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const endDate = startDate && startDate > todayUtc ? startDate : todayUtc;
+  await api(`/api/cycles/${id}/close`, { method: "PATCH", body: JSON.stringify({ actual_end_date: endDate }) });
+  toast(`Цикл ${lot} переведён в статус completed (${endDate})`);
+  await refreshAll();
+};
+
+window.cancelMovement = async (kind, id, code) => {
+  const reason = prompt(`Укажите причину отмены операции ${code}:`, "Ошибочный ввод смены");
+  if (!reason || !reason.trim()) return;
+  const url = kind === "supply" ? `/api/supplies/${id}/cancel` : `/api/consumptions/${id}/cancel`;
+  await api(url, { method: "PATCH", body: JSON.stringify({ cancel_reason: reason.trim() }) });
+  toast(`Операция ${code} отменена с записью в аудит, остаток пересчитан`);
+  await refreshAll();
+};
+
+window.reverseConsumption = async (id, code, qty) => {
+  const ext = `СТР-${Math.floor(10000 + Math.random() * 89999)}`;
+  await api(`/api/consumptions/${id}/reverse`, {
+    method: "POST",
+    body: JSON.stringify({ external_id: ext, quantity: qty, document_ref: `СТР-${code}`, notes: `Сторнирование ${code}` })
+  });
+  toast(`Сторнирующая запись ${ext} для ${code} проведена`);
+  await refreshAll();
+};
+
+window.deleteConsumption = async (id, code) => {
+  await api(`/api/consumptions/${id}`, { method: "DELETE" });
+  toast(`Списание ${code} удалено`);
+  await refreshAll();
+};
+
+window.setDevStatus = async (id, status) => {
+  await api(`/api/deviations/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+  toast(`Статус отклонения #${id} обновлён: ${status}`);
+  await refreshAll();
+};
+
+window.setIncStatus = async (id, status) => {
+  await api(`/api/incidents/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+  toast(`Статус обращения #${id} обновлён: ${status}`);
+  await refreshAll();
+};
+
+async function refreshAll() {
+  genIds();
+  await Promise.all([loadDashboard(), loadOperations(), loadTelemetry(), loadAudit()]);
+}
+
+// Формы
+document.getElementById("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const info = await api("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username: fd.get("username"), password: fd.get("password") }),
+  });
+  showApp(info);
+  await loadCatalogs();
+  await loadPresets();
+  await refreshAll();
+  toast(`Вход выполнен: ${info.pg_user}`);
+});
+
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  await api("/api/auth/logout", { method: "POST" });
+  showLogin();
+});
+
+document.getElementById("startCycleForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const body = {
+    lot_code: fd.get("lot_code"),
+    zone_id: Number(fd.get("zone_id")),
+    crop_id: Number(fd.get("crop_id")),
+    start_date: fd.get("start_date"),
+    planned_duration_days: Number(fd.get("planned_duration_days")),
+    staff_id: fd.get("staff_id") ? Number(fd.get("staff_id")) : null
+  };
+  const res = await api("/api/cycles", { method: "POST", body: JSON.stringify(body) });
+  toast(`Цикл ${res.lot_code} успешно запущен`);
+  e.target.reset();
+  await refreshAll();
+});
+
+document.getElementById("supplyForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const body = {
+    external_id: fd.get("external_id"),
+    supply_type: fd.get("supply_type"),
+    module_id: Number(fd.get("module_id")),
+    resource_id: Number(fd.get("resource_id")),
+    quantity: Number(fd.get("quantity")),
+    document_ref: fd.get("document_ref"),
+    notes: fd.get("notes")
+  };
+  const res = await api("/api/supplies", { method: "POST", body: JSON.stringify(body) });
+  toast(`Операция ${res.external_id} (${res.supply_type}, ${res.quantity} л) проведена`);
+  await refreshAll();
+});
+
+document.getElementById("consumptionForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const body = {
+    external_id: fd.get("external_id"),
+    cycle_id: Number(fd.get("cycle_id")),
+    resource_id: Number(fd.get("resource_id")),
+    quantity: Number(fd.get("quantity")),
+    document_ref: fd.get("document_ref"),
+    notes: fd.get("notes")
+  };
+  const res = await api("/api/consumptions", { method: "POST", body: JSON.stringify(body) });
+  toast(`Списание ${res.external_id} (${res.quantity} л) проведено`);
+  await refreshAll();
+});
+
+document.getElementById("readingForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const body = {
+    external_id: fd.get("external_id"),
+    sensor_id: Number(fd.get("sensor_id")),
+    value: Number(fd.get("value")),
+    transmission_source: fd.get("transmission_source")
+  };
+  const res = await api("/api/readings", { method: "POST", body: JSON.stringify(body) });
+  if (res.reading.quality_flag !== "valid") {
+    toast(`Показание ${res.reading.external_id} помечено quality_flag=${res.reading.quality_flag} (сбой датчика, агроотклонение не создавалось).`);
+  } else if (res.deviation) {
+    toast(`Показание ${res.reading.external_id} записано. Эпизод #${res.deviation.episode_id}, отклонение (${res.deviation.severity}, Δ=${res.deviation.delta_value})!`);
+  } else {
+    toast(`Показание ${res.reading.external_id} записано (в пределах нормы).`);
+  }
+  await refreshAll();
+});
+
+document.getElementById("incidentForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const due = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+  const body = {
+    external_id: fd.get("external_id"),
+    zone_id: Number(fd.get("zone_id")),
+    staff_id: Number(fd.get("staff_id")),
+    topic: fd.get("topic"),
+    message_text: fd.get("message_text"),
+    action_summary: fd.get("action_summary"),
+    due_at: due
+  };
+  const res = await api("/api/incidents", { method: "POST", body: JSON.stringify(body) });
+  toast(`Обращение ${res.external_id} зарегистрировано`);
+  await refreshAll();
+});
+
+// Навигация и тема
+document.querySelectorAll(".tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+  });
+});
+
+document.getElementById("themeBtn").addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme");
+  setTheme(cur === "dark" ? "light" : "dark");
+});
+
+document.getElementById("refreshBtn").addEventListener("click", refreshAll);
+document.getElementById("runSqlBtn").addEventListener("click", runSql);
+
+// Инициализация
+(async () => {
+  setTheme(localStorage.getItem("agro_theme") || "dark");
+  try {
+    const info = await api("/api/auth/me");
+    if (info.authenticated) {
+      showApp(info);
+      await loadCatalogs();
+      await loadPresets();
+      await refreshAll();
+    } else {
+      showLogin();
+    }
+  } catch (err) {
+    showLogin();
+  }
+})();
+</script>
+</body>
+</html>
